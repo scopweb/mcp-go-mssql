@@ -22,19 +22,11 @@ func (s *MCPMSSQLServer) handleRequest(req MCPRequest) *MCPResponse {
 			dbStatus = "connected"
 		}
 
-		// Extract client's protocolVersion and echo it back (spec MUST requirement)
-		clientVersion := "2025-11-25" // default to latest spec version
-		if req.Params != nil {
-			if paramBytes, err := json.Marshal(req.Params); err == nil {
-				var initParams InitializeParams
-				if err := json.Unmarshal(paramBytes, &initParams); err == nil && initParams.ProtocolVersion != "" {
-					supported := map[string]bool{"2024-11-05": true, "2025-06-18": true, "2025-11-25": true}
-					if !supported[initParams.ProtocolVersion] {
-						return &MCPResponse{JSONRPC: "2.0", ID: req.ID, Error: &MCPError{Code: -32602, Message: "Unsupported protocol version", Data: map[string]interface{}{"supported": []string{"2024-11-05", "2025-06-18", "2025-11-25"}}}}
-					}
-					clientVersion = initParams.ProtocolVersion
-				}
-			}
+		// A well-formed unknown version is negotiated. A malformed one is rejected.
+		// Only 2025-11-25 is advertised; older revisions are not echoed.
+		clientVersion, versionErr := negotiateProtocolVersion(req.Params)
+		if versionErr != nil {
+			return &MCPResponse{JSONRPC: "2.0", ID: req.ID, Error: versionErr}
 		}
 
 		return &MCPResponse{
@@ -69,30 +61,19 @@ func (s *MCPMSSQLServer) handleRequest(req MCPRequest) *MCPResponse {
 		}
 
 	case "logging/setLevel":
-		// MCP spec SHOULD: respect the minimum log level set by client
-		if req.Params != nil {
-			if paramBytes, err := json.Marshal(req.Params); err == nil {
-				var levelParams struct {
-					Level string `json:"level"`
-				}
-				if err := json.Unmarshal(paramBytes, &levelParams); err == nil {
-					mcpLevel := strings.ToLower(levelParams.Level)
-					var slogLevel slog.Level
-					switch mcpLevel {
-					case "debug":
-						slogLevel = slog.LevelDebug
-					case "info", "notice":
-						slogLevel = slog.LevelInfo
-					case "warning":
-						slogLevel = slog.LevelWarn
-					case "error", "critical", "alert", "emergency":
-						slogLevel = slog.LevelError
-					default:
-						slogLevel = slog.LevelInfo
-					}
-					s.secLogger.levelVar.Set(slogLevel)
-				}
+		// A missing or unknown syslog level is invalid params. It is not silently
+		// coerced: the client asked for a level this server does not understand.
+		slogLevel, ok := parseLoggingLevel(req.Params)
+		if !ok {
+			return &MCPResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &MCPError{Code: -32602, Message: "Invalid params: level must be a syslog severity"},
 			}
+		}
+		s.secLogger.levelVar.Set(slogLevel)
+		if req.ID == nil {
+			return nil
 		}
 		return &MCPResponse{
 			JSONRPC: "2.0",
@@ -152,5 +133,29 @@ func (s *MCPMSSQLServer) handleRequest(req MCPRequest) *MCPResponse {
 			}
 		}
 		return nil
+	}
+}
+
+// parseLoggingLevel accepts the RFC 5424 severities used by MCP logging.
+func parseLoggingLevel(params interface{}) (slog.Level, bool) {
+	m, ok := params.(map[string]interface{})
+	if !ok {
+		return slog.LevelInfo, false
+	}
+	level, ok := m["level"].(string)
+	if !ok || level == "" {
+		return slog.LevelInfo, false
+	}
+	switch strings.ToLower(level) {
+	case "debug":
+		return slog.LevelDebug, true
+	case "info", "notice":
+		return slog.LevelInfo, true
+	case "warning":
+		return slog.LevelWarn, true
+	case "error", "critical", "alert", "emergency":
+		return slog.LevelError, true
+	default:
+		return slog.LevelInfo, false
 	}
 }

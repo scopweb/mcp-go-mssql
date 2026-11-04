@@ -56,6 +56,11 @@ type MCPMSSQLServer struct {
 	pendingConfirmation *PendingConfirmation
 	confirmMu           sync.Mutex
 
+	// reqCtx is the context of the single in-flight tool execution.
+	// bindRequestContext is called only while that execution holds the slot.
+	reqMu  sync.Mutex
+	reqCtx context.Context
+
 	rateLimiter struct {
 		mu        sync.Mutex
 		tokens    int
@@ -108,6 +113,31 @@ func (s *MCPMSSQLServer) setDB(db *sql.DB) {
 	s.db = db
 }
 
+// bindRequestContext publishes the context of the in-flight tool call.
+// Only the session worker calls it, and only while that call holds the slot.
+func (s *MCPMSSQLServer) bindRequestContext(ctx context.Context) {
+	s.reqMu.Lock()
+	s.reqCtx = ctx
+	s.reqMu.Unlock()
+}
+
+func (s *MCPMSSQLServer) clearRequestContext() {
+	s.reqMu.Lock()
+	s.reqCtx = nil
+	s.reqMu.Unlock()
+}
+
+// requestContext is the in-flight tool context, or Background when the caller
+// is a test or a path that does not run inside the stdio session.
+func (s *MCPMSSQLServer) requestContext() context.Context {
+	s.reqMu.Lock()
+	defer s.reqMu.Unlock()
+	if s.reqCtx != nil {
+		return s.reqCtx
+	}
+	return context.Background()
+}
+
 // connectToDynamicAlias establishes a connection to a preconfigured dynamic alias,
 // closes the previous active connection (if any), and makes the new one the active context.
 // This is the key function for secure multi-database usage within one application.
@@ -153,8 +183,9 @@ func (s *MCPMSSQLServer) connectToDynamicAlias(aliasName string) error {
 	db.SetConnMaxLifetime(30 * time.Minute) // Shorter lifetime for fresher connections
 	db.SetConnMaxIdleTime(5 * time.Minute)  // Quick cleanup of unused connections
 
-	// Test connection
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// Test connection. Parent is the in-flight request so cancellation
+	// stops a connect that is still starting. A cancelled connect is not retried.
+	ctx, cancel := context.WithTimeout(s.requestContext(), 15*time.Second)
 	defer cancel()
 
 	if err := db.PingContext(ctx); err != nil {

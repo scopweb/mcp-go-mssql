@@ -222,7 +222,7 @@ func TestMCPServerInitialization(t *testing.T) {
 		JSONRPC: "2.0",
 		ID:      "test-1",
 		Method:  "initialize",
-		Params:  InitializeParams{ProtocolVersion: "2025-06-18"},
+		Params:  InitializeParams{ProtocolVersion: "2025-11-25"},
 	}
 
 	response := server.handleRequest(req)
@@ -242,7 +242,7 @@ func TestMCPServerInitialization(t *testing.T) {
 		t.Errorf("Expected ID test-1, got: %v", response.ID)
 	}
 
-	// Verify protocol version negotiation echoes client's version
+	// The only advertised revision is 2025-11-25.
 	resultBytes, err := json.Marshal(response.Result)
 	if err != nil {
 		t.Fatalf("Failed to marshal result: %v", err)
@@ -251,8 +251,8 @@ func TestMCPServerInitialization(t *testing.T) {
 	if err := json.Unmarshal(resultBytes, &initResult); err != nil {
 		t.Fatalf("Failed to unmarshal init result: %v", err)
 	}
-	if initResult.ProtocolVersion != "2025-06-18" {
-		t.Errorf("Expected server to echo client protocolVersion '2025-06-18', got: %s", initResult.ProtocolVersion)
+	if initResult.ProtocolVersion != "2025-11-25" {
+		t.Errorf("Expected negotiated protocolVersion 2025-11-25, got: %s", initResult.ProtocolVersion)
 	}
 }
 
@@ -272,8 +272,11 @@ func TestMCPVersionNegotiation(t *testing.T) {
 			resultBytes, _ := json.Marshal(response.Result)
 			var initResult InitializeResult
 			json.Unmarshal(resultBytes, &initResult)
-			if initResult.ProtocolVersion != ver {
-				t.Errorf("Expected echoed version %s, got %s", ver, initResult.ProtocolVersion)
+			if initResult.ProtocolVersion != supportedProtocolVersion {
+				t.Errorf("version %s negotiated to %s, want %s", ver, initResult.ProtocolVersion, supportedProtocolVersion)
+			}
+			if response.Error != nil {
+				t.Fatalf("well-formed version %s must be negotiated, not rejected: %+v", ver, response.Error)
 			}
 		})
 	}

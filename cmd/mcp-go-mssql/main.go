@@ -4,12 +4,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
-	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	osuser "os/user"
 	"strings"
@@ -233,8 +229,9 @@ func main() {
 		db.SetConnMaxLifetime(30 * time.Minute) // Shorter lifetime for fresher connections
 		db.SetConnMaxIdleTime(5 * time.Minute)  // Quick cleanup of unused connections
 
-		// Test connection with longer timeout
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		// Test connection with longer timeout. The parent is the startup
+		// context so shutdown can stop a connect that has not finished.
+		ctx, cancel := context.WithTimeout(connCtx, 30*time.Second)
 		defer cancel()
 
 		secLogger.Printf("Testing database connection with ping...")
@@ -289,108 +286,25 @@ func main() {
 		secLogger.LogConnectionAttempt(true)
 		secLogger.Printf("Database connection established successfully")
 
-		// Update server with working database connection
+		// Do not publish a connection that finished after shutdown started.
+		if connCtx.Err() != nil {
+			_ = db.Close()
+			return
+		}
 		server.setDB(db)
 	}()
 
-	// Start MCP protocol handler
-	scanner := bufio.NewScanner(os.Stdin)
-	// Set explicit buffer limit (4MB) to prevent silent truncation and limit memory usage
-	const maxScanBuf = 4 * 1024 * 1024
-	scanner.Buffer(make([]byte, 0, 64*1024), maxScanBuf)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-
-		var req MCPRequest
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			secLogger.Printf("Invalid JSON received: %v", err)
-			// MCP spec MUST: respond with -32700 Parse error for invalid JSON
-			parseErrResp := &MCPResponse{
-				JSONRPC: "2.0",
-				ID:      nil,
-				Error: &MCPError{
-					Code:    -32700,
-					Message: "Parse error",
-				},
-			}
-			if respBytes, err := json.Marshal(parseErrResp); err == nil {
-				fmt.Println(string(respBytes))
-			}
-			continue
-		}
-
-		// MCP spec: all messages MUST be JSON-RPC 2.0
-		if req.JSONRPC != "2.0" {
-			invalidResp := &MCPResponse{
-				JSONRPC: "2.0",
-				ID:      req.ID,
-				Error: &MCPError{
-					Code:    -32600,
-					Message: "Invalid Request: missing or incorrect jsonrpc version, must be \"2.0\"",
-				},
-			}
-			if respBytes, err := json.Marshal(invalidResp); err == nil {
-				fmt.Println(string(respBytes))
-			}
-			continue
-		}
-
-		// Never log request payloads: SQL literals may contain credentials or PII.
-		secLogger.Printf("Processing request: method=%s", req.Method)
-
-		// Bounded: a handler that never returns must not stall the loop (see handler_deadline.go)
-		requestStart := time.Now()
-		outcome := server.handleWithDeadlineOutcome(req)
-		response := outcome.response
-
-		// Only send response if one is needed (not for notifications)
-		if response != nil {
-			responseBytes, err := json.Marshal(response)
-			if err != nil {
-				secLogger.Printf("Failed to marshal response: %v", err)
-				continue
-			}
-
-			fmt.Println(string(responseBytes))
-
-			// Count the call once, at the transport boundary, where the
-			// bytes on the wire are already known.
-			if tool := toolNameFromParams(req.Method, req.Params); tool != "" {
-				rows, truncated, cellsTruncated, responseTruncated, textBytes, structuredBytes, isToolError := usageFromResponse(response)
-				alias, readOnly := server.usageContext()
-				usageLogger.LogCall(UsageRecord{
-					CallID:            usageLogger.NextCallID(),
-					Tool:              tool,
-					Method:            req.Method,
-					Status:            usageStatus(response, outcome.timedOut, isToolError),
-					ElapsedMS:         time.Since(requestStart).Milliseconds(),
-					ResponseBytes:     len(responseBytes),
-					TextBytes:         textBytes,
-					StructuredBytes:   structuredBytes,
-					Rows:              rows,
-					RowTruncated:      truncated,
-					CellsTruncated:    cellsTruncated,
-					ResponseTruncated: responseTruncated,
-					Alias:             alias,
-					ReadOnly:          readOnly,
-				})
-			}
-		}
-	}
-	// Note: we intentionally do not recover here; a panic in the main loop is fatal
-	// and will cause the host to restart us (logged). The recover is inside handleRequest for per-request safety.
-
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		secLogger.Printf("Scanner error: %v", err)
+	// Start MCP protocol handler. The session reads independently of tool
+	// execution so ping and cancellation are not stuck behind SQL.
+	if err := serveStdio(connCtx, server, os.Stdin, os.Stdout, usageLogger, connCancel); err != nil {
+		secLogger.Printf("stdio session ended: %v", err)
 	}
 
-	// Release all database connections (classic + dynamic aliases) before exiting.
+	// The session already cancelled startup. Wait for that goroutine, then
+	// close connections. A timed-out wait means a connect or query may still
+	// be finishing; closing does not undo a write that already reached SQL.
+	if !waitGroupWithLimit(&connWg, 5*time.Second) {
+		secLogger.Printf("startup connection did not finish before the shutdown limit; closing anyway")
+	}
 	server.closeAllConnections()
-
-	// Clean shutdown: cancel connection goroutine and wait for it
-	connCancel()
-	connWg.Wait()
 }

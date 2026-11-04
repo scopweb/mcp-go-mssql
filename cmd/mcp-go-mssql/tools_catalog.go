@@ -296,9 +296,32 @@ func (s *MCPMSSQLServer) listTools(id interface{}) *MCPResponse {
 		)
 	}
 
+	if err := validatePublishedTools(tools); err != nil {
+		s.secLogger.Printf("published tool schema rejected: %v", err)
+		return &MCPResponse{
+			JSONRPC: "2.0",
+			ID:      id,
+			Error:   &MCPError{Code: -32603, Message: "Internal error: published tool schema is invalid"},
+		}
+	}
+
 	return &MCPResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Result:  ToolsListResult{Tools: tools},
 	}
+}
+
+func (s *MCPMSSQLServer) schemaFor(name string) (InputSchema, bool) {
+	resp := s.listTools("schema")
+	result, ok := resp.Result.(ToolsListResult)
+	if !ok {
+		return InputSchema{}, false
+	}
+	for _, tool := range result.Tools {
+		if tool.Name == name {
+			return tool.InputSchema, true
+		}
+	}
+	return InputSchema{}, false
 }

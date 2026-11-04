@@ -33,7 +33,7 @@ func (s *MCPMSSQLServer) toolExplore(id interface{}, params CallToolParams) *MCP
 		exploreType = t
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(s.requestContext(), 15*time.Second)
 	defer cancel()
 
 	// Optional response budgets. They are applied in Go while the rows are
@@ -365,7 +365,7 @@ func (s *MCPMSSQLServer) toolInspect(id interface{}, params CallToolParams) *MCP
 		detail = d
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(s.requestContext(), 15*time.Second)
 	defer cancel()
 
 	columnsQuery := `

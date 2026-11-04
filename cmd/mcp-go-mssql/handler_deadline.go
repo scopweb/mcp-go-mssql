@@ -40,8 +40,9 @@ type deadlineOutcome struct {
 // runWithDeadlineOutcome is the testable core of handleWithDeadline.
 //
 // On timeout the handler goroutine is abandoned (Go cannot kill it): it may keep a
-// pooled DB connection until its own context or the driver releases it. That is an
-// acceptable trade-off - the server keeps answering - and MaxOpenConns bounds the leak.
+// pooled DB connection until its own context or the driver releases it.
+// The stdio session must not use this helper to free the execution slot. A timeout
+// response is not proof that the SQL call has finished, and the next call must wait.
 func runWithDeadlineOutcome(
 	req MCPRequest,
 	d time.Duration,

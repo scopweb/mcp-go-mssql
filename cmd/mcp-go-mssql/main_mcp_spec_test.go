@@ -81,19 +81,40 @@ func TestMCPInitializeCapabilities(t *testing.T) {
 	}
 }
 
-func TestMCPRejectsUnsupportedProtocolVersion(t *testing.T) {
+func TestMCPNegotiatesUnknownValidVersion(t *testing.T) {
 	server := newTestMCPServer()
 	response := server.handleRequest(MCPRequest{
 		JSONRPC: "2.0",
-		ID:      "unsupported-version",
+		ID:      "unknown-valid-version",
 		Method:  "initialize",
 		Params:  InitializeParams{ProtocolVersion: "2099-01-01"},
 	})
+	if response == nil || response.Error != nil {
+		t.Fatalf("a well-formed unknown version must be negotiated, got %+v", response)
+	}
+	raw, _ := json.Marshal(response.Result)
+	var result InitializeResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.ProtocolVersion != supportedProtocolVersion {
+		t.Fatalf("negotiated version = %s, want %s", result.ProtocolVersion, supportedProtocolVersion)
+	}
+}
+
+func TestMCPRejectsMalformedProtocolVersion(t *testing.T) {
+	server := newTestMCPServer()
+	response := server.handleRequest(MCPRequest{
+		JSONRPC: "2.0",
+		ID:      "malformed-version",
+		Method:  "initialize",
+		Params:  map[string]interface{}{"protocolVersion": "1.0.0"},
+	})
 	if response == nil || response.Error == nil {
-		t.Fatal("unsupported protocol version must return an error")
+		t.Fatal("malformed protocolVersion must return an error")
 	}
 	if response.Error.Code != -32602 {
-		t.Fatalf("unsupported protocol version returned code %d, want -32602", response.Error.Code)
+		t.Fatalf("malformed protocol version returned code %d, want -32602", response.Error.Code)
 	}
 }
 

@@ -22,6 +22,28 @@ func (s *MCPMSSQLServer) handleToolCall(id interface{}, params CallToolParams) *
 		}
 	}
 
+	schema, known := s.schemaFor(params.Name)
+	if !known {
+		return &MCPResponse{
+			JSONRPC: "2.0",
+			ID:      id,
+			Error: &MCPError{
+				Code:    -32602,
+				Message: "Unknown tool: " + params.Name,
+			},
+		}
+	}
+	if err := validateToolArguments(schema, params.Arguments); err != nil {
+		return &MCPResponse{
+			JSONRPC: "2.0",
+			ID:      id,
+			Result: CallToolResult{
+				Content: []ContentItem{{Type: "text", Text: "Error: " + err.Error()}},
+				IsError: true,
+			},
+		}
+	}
+
 	switch params.Name {
 	case "get_database_info":
 		return s.toolGetDatabaseInfo(id, params)

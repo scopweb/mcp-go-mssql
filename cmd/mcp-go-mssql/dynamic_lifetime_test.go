@@ -25,7 +25,11 @@ func TestDynamicAliasPersistsAcrossRequests(t *testing.T) {
 
 	for range 3 {
 		for _, method := range []string{"initialize", "ping", "tools/list"} {
-			resp := s.handleRequest(MCPRequest{JSONRPC: "2.0", ID: 1, Method: method})
+			req := MCPRequest{JSONRPC: "2.0", ID: 1, Method: method}
+			if method == "initialize" {
+				req.Params = InitializeParams{ProtocolVersion: supportedProtocolVersion}
+			}
+			resp := s.handleRequest(req)
 			if resp == nil || resp.Error != nil {
 				t.Fatalf("%s failed: %+v", method, resp)
 			}

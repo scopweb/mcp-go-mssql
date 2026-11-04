@@ -196,7 +196,7 @@ func (s *MCPMSSQLServer) toolExecuteProcedure(id interface{}, params CallToolPar
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.requestContext(), 30*time.Second)
 	defer cancel()
 
 	results, _, err := s.executeSecureQuery(ctx, queryBuilder.String(), args...)
