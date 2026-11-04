@@ -31,9 +31,8 @@ var tableExtractionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bVIEW\s+(?:[\w\.\[\]]+\.)?\[?([\w]+)\]?`),
 	regexp.MustCompile(`(?i)\bTRUNCATE\s+TABLE\s+(?:[\w\.\[\]]+\.)?\[?([\w]+)\]?`),
 
-	// Extra safety for fully qualified names like db.schema.table or [db].[schema].[table]
-	regexp.MustCompile(`(?i)\bFROM\s+[\w\.\[\]]+\.[\w\.\[\]]+\.?\[?([\w]+)\]?`),
-	regexp.MustCompile(`(?i)\bJOIN\s+[\w\.\[\]]+\.[\w\.\[\]]+\.?\[?([\w]+)\]?`),
+	// FROM/JOIN above already handle database-qualified names. A second greedy
+	// suffix pattern would also capture the final letter as a phantom table.
 }
 
 // qualifiedTableExtractionPatterns mirror tableExtractionPatterns but capture

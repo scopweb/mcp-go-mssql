@@ -102,7 +102,7 @@ Optional variables:
 - `MSSQL_PORT`: Port (default: 1433)
 - `DEVELOPER_MODE`: Development mode (true/false)
 - `MSSQL_READ_ONLY`: Read-only mode (true/false)
-- `MSSQL_WHITELIST_TABLES`: Allowed tables in read-only mode
+- `MSSQL_WHITELIST_TABLES`: Tables allowed for writes only when `READ_ONLY=false`
 
 ## Usage Examples
 

@@ -300,6 +300,71 @@ func TestConfirmationBoundToAlias(t *testing.T) {
 	}
 }
 
+// Qualified DELETE targets must reach confirmation without phantom table names.
+func TestQualifiedDeleteWhitelistRegression(t *testing.T) {
+	queries := []string{
+		"DELETE FROM dbo.AlbaransEntrega WHERE ID = 2207 AND CodiSerieGDP = '99999999-N'",
+		"DELETE FROM dbo.AlbaransEntrega_Blobs WHERE ID = 2207",
+		"DELETE FROM [dbo].[AlbaransEntrega] WHERE ID = 2207",
+		"DELETE FROM crm.dbo.AlbaransEntrega WHERE ID = 2207",
+		"DELETE FROM [crm].[dbo].[AlbaransEntrega] WHERE ID = 2207",
+	}
+	for _, query := range queries {
+		t.Run(query, func(t *testing.T) {
+			s := newTestMCPServer()
+			s.isDynamic = true
+			s.activeAlias = "WORK"
+			s.dynamicAliases = map[string]DynamicAlias{
+				"WORK": {Alias: "WORK", ReadOnly: false, WhitelistTables: []string{
+					"albaransentrega", "albaransentrega_blobs", "crm.dbo.albaransentrega",
+				}},
+			}
+			if err := s.validateReadOnlyQuery(query); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.validateTablePermissions(query); err == nil {
+				t.Fatal("DELETE must require confirmation")
+			} else if _, ok := err.(*confirmationError); !ok {
+				t.Fatalf("expected confirmation, got %v (bare tables: %v)", err, s.extractAllTablesFromQuery(query))
+			}
+			response := s.handleToolCall("confirm", CallToolParams{
+				Name:      "confirm_operation",
+				Arguments: map[string]interface{}{"description": s.pendingConfirmation.Description},
+			})
+			if response.Result.(CallToolResult).IsError {
+				t.Fatalf("confirmation failed: %+v", response.Result)
+			}
+			if err := s.validateTablePermissions(query); err != nil {
+				t.Fatalf("confirmed DELETE rejected: %v", err)
+			}
+			if err := s.validateTablePermissions(query); err == nil {
+				t.Fatal("confirmation must be single use")
+			}
+		})
+	}
+}
+
+func TestQualifiedDeleteRejectsUnlistedReferences(t *testing.T) {
+	queries := []string{
+		"DELETE FROM other.AlbaransEntrega WHERE ID = 2207",
+		"DELETE FROM otherdb.dbo.AlbaransEntrega WHERE ID = 2207",
+		"DELETE FROM [otherdb].[dbo].[AlbaransEntrega] WHERE ID = 2207",
+		"DELETE FROM dbo.NotAllowed WHERE ID = 2207",
+		"DELETE FROM dbo.AlbaransEntrega WHERE ID IN (SELECT ID FROM dbo.NotAllowed)",
+		"DELETE dbo.AlbaransEntrega FROM dbo.AlbaransEntrega JOIN dbo.NotAllowed ON AlbaransEntrega.ID = NotAllowed.ID",
+	}
+	for _, query := range queries {
+		t.Run(query, func(t *testing.T) {
+			s := newTestMCPServer()
+			s.config.readOnly = false
+			s.config.whitelistTables = []string{"albaransentrega"}
+			if err := s.validateTablePermissions(query); err == nil {
+				t.Fatal("unlisted reference must be rejected")
+			}
+		})
+	}
+}
+
 func TestDynamicWritableAliasRequiresWhitelist(t *testing.T) {
 	server := newTestMCPServer()
 	server.isDynamic = true
