@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // query_database and explain_query.
@@ -47,7 +46,7 @@ func (s *MCPMSSQLServer) toolQueryDatabase(id interface{}, params CallToolParams
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(s.requestContext(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.requestContext(), queryTimeout)
 	defer cancel()
 
 	// Optional response budgets. They are opt-in and never rewrite the SQL
@@ -270,7 +269,7 @@ func (s *MCPMSSQLServer) toolExplainQuery(id interface{}, params CallToolParams)
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(s.requestContext(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.requestContext(), queryTimeout)
 	defer cancel()
 
 	// Use a dedicated connection so SET SHOWPLAN_TEXT applies only to this query

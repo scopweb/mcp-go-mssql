@@ -44,8 +44,23 @@ func buildSecureConnectionString() (string, error) {
 }
 
 func buildSecureConnectionStringFromEnvironment(getenv func(string) string) (string, error) {
+	auth := strings.ToLower(strings.TrimSpace(getenv("MSSQL_AUTH")))
+	if err := rejectUnlinkedAzureAuth(auth); err != nil {
+		return "", err
+	}
+	if auth == "" {
+		auth = "sql"
+	}
 	// Check for custom connection string first
 	if customConnStr := getenv("MSSQL_CONNECTION_STRING"); customConnStr != "" {
+		if auth == "azure-access-token" {
+			if err := requireAzureAccessToken(getenv); err != nil {
+				return "", err
+			}
+			if err := refuseInsecureAzureDSN(customConnStr); err != nil {
+				return "", err
+			}
+		}
 		isProduction := strings.ToLower(getenv("DEVELOPER_MODE")) != "true"
 
 		if isProduction {
@@ -63,11 +78,6 @@ func buildSecureConnectionStringFromEnvironment(getenv func(string) string) (str
 	user := getenv("MSSQL_USER")
 	password := getenv("MSSQL_PASSWORD")
 	port := getenv("MSSQL_PORT")
-	auth := strings.ToLower(getenv("MSSQL_AUTH"))
-
-	if auth == "" {
-		auth = "sql"
-	}
 
 	if server == "" {
 		return "", fmt.Errorf("missing required environment variable: MSSQL_SERVER")
@@ -131,14 +141,17 @@ func buildSecureConnectionStringFromEnvironment(getenv func(string) string) (str
 			)
 		}
 		return connStr, nil
-	case "azure":
-		// Azure AD auth needs an additional implementation to obtain tokens
-		return "", fmt.Errorf("Azure AD authentication not implemented in buildSecureConnectionString; use MSSQL_CONNECTION_STRING or set MSSQL_AUTH=sql") //nolint:staticcheck // intentional capitalization for user-facing error
-	default:
-		// Default to SQL Server authentication
+	case "azure-access-token":
+		if err := requireAzureAccessToken(getenv); err != nil {
+			return "", err
+		}
+		return azureAccessTokenDSN(server, port, database)
+	case "sql":
 		return fmt.Sprintf("server=%s;port=%s;database=%s;user id=%s;password=%s;encrypt=%s;trustservercertificate=%s;connection timeout=30;command timeout=30",
 			server, port, database, user, password, encrypt, trustCert,
 		), nil
+	default:
+		return "", fmt.Errorf("MSSQL_AUTH=%q is not supported (sql, integrated, azure-access-token)", auth)
 	}
 }
 

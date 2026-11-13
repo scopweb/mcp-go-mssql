@@ -15,7 +15,7 @@ import (
 //
 //	ID   Requirement                                              Level    stdio  Status
 //	L1   initialize is the client's first request                 MUST     yes    server policy rejects other requests before the initialize response; the spec does not require that rejection
-//	L2   supported version is echoed; unknown valid date is negotiated MUST yes  only 2025-11-25 is advertised
+//	L2   supported version is echoed; unknown valid date is negotiated MUST yes  initialize advertises only 2025-11-25; 2026-07-28 is server/discover
 //	L3   malformed initialize params are rejected                 MUST     yes    -32602
 //	L4   do not advertise an old version without a compatibility check policy yes 2024-11-05 and 2025-06-18 are not advertised
 //	L5   repeated initialize                                      unspecified yes before operational: answered again; after: refused, SQL state is not reset
@@ -255,12 +255,21 @@ func (sess *stdioSession) onRequest(frame classifiedFrame, jobs chan<- *sessionJ
 		return sess.writeError(frame.idRaw, -32600, "Invalid Request: request id has already been used")
 	}
 	if frame.req.Method == "ping" {
-		return sess.writeResult(frame.idRaw, map[string]interface{}{})
+		era := assessProtocol(frame.req)
+		if era.err != nil {
+			return sess.writeMCPError(frame.idRaw, era.err)
+		}
+		result := interface{}(map[string]interface{}{})
+		if era.modern {
+			result = decorateModernResult("ping", result)
+		}
+		return sess.writeResult(frame.idRaw, result)
 	}
 	state := sess.stateNow()
-	if state == stateUninitialized && frame.req.Method != "initialize" {
-		// Server policy, not a spec MUST. The spec tells the client not to send
-		// these requests; we refuse them so a tool cannot run before negotiation.
+	if state == stateUninitialized && frame.req.Method != "initialize" && !admitsBeforeInitialize(frame.req) {
+		// Server policy for legacy clients, not a spec MUST. Modern discover and
+		// requests that carry _meta are admitted so a 2026-07-28 client is not
+		// forced through initialize. A legacy tool still cannot run first.
 		return sess.writeError(frame.idRaw, -32600, "Invalid Request: server is not initialized")
 	}
 	if frame.req.Method == "initialize" {
@@ -523,6 +532,21 @@ func (sess *stdioSession) writeResult(idRaw json.RawMessage, result interface{})
 
 func (sess *stdioSession) writeResponse(idRaw json.RawMessage, resp *MCPResponse) error {
 	payload, err := sess.encodeResponse(idRaw, resp)
+	if err != nil {
+		return err
+	}
+	return sess.writePayload(payload)
+}
+
+func (sess *stdioSession) writeMCPError(idRaw json.RawMessage, mcpErr *MCPError) error {
+	if mcpErr == nil {
+		return sess.writeError(idRaw, -32603, "Internal error")
+	}
+	payload, err := json.Marshal(wireMessage{
+		JSONRPC: "2.0",
+		ID:      normalizeID(idRaw),
+		Error:   mcpErr,
+	})
 	if err != nil {
 		return err
 	}

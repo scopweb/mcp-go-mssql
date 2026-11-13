@@ -11,14 +11,16 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	mssql "github.com/microsoft/go-mssqldb"
 )
 
 func main() {
 	// Initialize security logger
 	secLogger := NewSecurityLogger()
 	secLogger.Printf("Starting secure MCP-MSSQL server")
+	if err := configureSoftMemoryLimit(os.Getenv("MSSQL_MAX_MEMORY_MB"), secLogger.Printf); err != nil {
+		secLogger.Printf("Invalid memory limit: %v", err)
+		os.Exit(1)
+	}
 
 	// Load .env from executable directory (supports documented dynamic mode workflow)
 	// Host-passed environment variables always take precedence.
@@ -208,13 +210,14 @@ func main() {
 			return
 		}
 
-		// Connect to MSSQL. Use mssql.NewConnector + sql.OpenDB so the driver
+		// Connect to MSSQL. Use the driver connector + sql.OpenDB so the driver
 		// delivers informational messages via the sqlexp.ReturnMessage queue.
+		// azure-access-token uses NewAccessTokenConnector; the token stays out of the DSN.
 		secLogger.Printf("Attempting to connect to MSSQL server...")
-		connector, err := mssql.NewConnector(connStr)
+		connector, err := openSQLConnector(getenv, connStr)
 		if err != nil {
 			if devMode {
-				secLogger.Printf("mssql.NewConnector failed: %v", err)
+				secLogger.Printf("SQL connector build failed: %v", err)
 			} else {
 				secLogger.Printf("Failed to connect: connector build error")
 			}
@@ -231,7 +234,7 @@ func main() {
 
 		// Test connection with longer timeout. The parent is the startup
 		// context so shutdown can stop a connect that has not finished.
-		ctx, cancel := context.WithTimeout(connCtx, 30*time.Second)
+		ctx, cancel := context.WithTimeout(connCtx, startupPingTimeout)
 		defer cancel()
 
 		secLogger.Printf("Testing database connection with ping...")

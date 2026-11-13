@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // execute_procedure.
@@ -196,7 +195,7 @@ func (s *MCPMSSQLServer) toolExecuteProcedure(id interface{}, params CallToolPar
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(s.requestContext(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.requestContext(), queryTimeout)
 	defer cancel()
 
 	results, _, err := s.executeSecureQuery(ctx, queryBuilder.String(), args...)

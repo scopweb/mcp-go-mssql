@@ -19,6 +19,8 @@ These controls do not replace a least-privilege SQL login. They are an extra lay
 
 Agent and harness contract: [docs/AGENT_CONTRACT.md](docs/AGENT_CONTRACT.md).
 
+Protocol: legacy stdio clients use `initialize` (`2025-11-25`). Clients on MCP `2026-07-28` use `server/discover` and per-request `_meta`. See [docs/protocol-2026-07-28.md](docs/protocol-2026-07-28.md).
+
 Corporate vault integration: [credential configuration guide](docs/corporate-vault.md) — load SQL passwords or connection strings from your private vault using application API keys and HTTPS.
 
 <!-- BEGIN GENERATED TOOL CATALOG -->

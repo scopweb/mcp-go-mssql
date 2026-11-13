@@ -185,7 +185,7 @@ func (s *MCPMSSQLServer) connectToDynamicAlias(aliasName string) error {
 
 	// Test connection. Parent is the in-flight request so cancellation
 	// stops a connect that is still starting. A cancelled connect is not retried.
-	ctx, cancel := context.WithTimeout(s.requestContext(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(s.requestContext(), connectTimeout)
 	defer cancel()
 
 	if err := db.PingContext(ctx); err != nil {

@@ -20,9 +20,18 @@ appears lost, use `get_database_info` (which includes the process ID in dynamic
 mode) and check host restart/disconnect logs before reconnecting the intended
 alias. The server does not automatically choose or restore an alias on startup.
 
-The client must complete `initialize` and `notifications/initialized` before
-calling tools. Supported MCP protocol versions are `2024-11-05`, `2025-06-18`,
-and `2025-11-25`.
+Legacy clients complete `initialize` and `notifications/initialized` before
+calling tools. The handshake advertises only `2025-11-25`. `2024-11-05` and
+`2025-06-18` are not spoken; a well-formed unknown date is negotiated down to
+`2025-11-25`.
+
+Modern clients (MCP `2026-07-28`) do not use `initialize`. They send
+`server/discover`, or any request, with
+`params._meta["io.modelcontextprotocol/protocolVersion"]` and
+`clientCapabilities`. A request that carries that `_meta` is served without a
+session handshake. Logging, roots and sampling are not advertised on
+`server/discover`. Tool names and arguments are unchanged. See
+`docs/protocol-2026-07-28.md`.
 
 ## Policy model
 

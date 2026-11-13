@@ -9,10 +9,10 @@ import (
 
 // JSON-RPC method dispatch for the stdio transport.
 
-func (s *MCPMSSQLServer) handleRequest(req MCPRequest) *MCPResponse {
+func (s *MCPMSSQLServer) dispatchRequest(req MCPRequest) *MCPResponse {
 	defer func() {
-		if r := recover(); r != nil {
-			s.secLogger.Printf("Recovered panic in handleRequest for method %s: %v (request dropped, server stays alive)", req.Method, r)
+		if r := recover(); r != nil && s.secLogger != nil {
+			s.secLogger.Printf("Recovered panic in dispatchRequest for method %s: %v (request dropped, server stays alive)", req.Method, r)
 		}
 	}()
 	switch req.Method {
@@ -43,7 +43,7 @@ func (s *MCPMSSQLServer) handleRequest(req MCPRequest) *MCPResponse {
 				ServerInfo: ServerInfo{
 					Name:    fmt.Sprintf("mcp-go-mssql (%s)", dbStatus),
 					Title:   "MSSQL Database Connector",
-					Version: "1.0.0",
+					Version: serverSoftwareVersion,
 				},
 				Instructions: s.buildInstructions(),
 			},
@@ -82,8 +82,8 @@ func (s *MCPMSSQLServer) handleRequest(req MCPRequest) *MCPResponse {
 		}
 
 	case "notifications/cancelled":
-		// MCP spec: cancellation notification — no response needed
-		// Future: could cancel in-flight query contexts
+		// The stdio session cancels the in-flight context before this runs.
+		// QueryContext and ExecContext observe that cancel. No response is sent.
 		return nil
 
 	case "tools/list":
@@ -119,6 +119,16 @@ func (s *MCPMSSQLServer) handleRequest(req MCPRequest) *MCPResponse {
 	case "notifications/initialized":
 		// Notifications don't need a response
 		return nil
+
+	case "server/discover":
+		if req.ID == nil {
+			return nil
+		}
+		return &MCPResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  s.discoverResult(),
+		}
 
 	default:
 		// Only respond to requests with IDs (not notifications)

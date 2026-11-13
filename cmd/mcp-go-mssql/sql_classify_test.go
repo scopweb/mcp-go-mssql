@@ -13,6 +13,7 @@ func TestReadOnlyFalsePositivesAndRealBatches(t *testing.T) {
 		"SELECT 1",
 		"SELECT 1;",
 		";WITH c AS (SELECT 1 AS n) SELECT n FROM c",
+		"WITH c AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM c WHERE n < 3) SELECT n FROM c",
 		"/* lead */\r\n;\r\n-- tail\nWITH c AS (SELECT 1 AS n) SELECT n FROM c",
 		`SELECT 1 AS "a;b"`,
 		"SELECT 'primera\nGO\núltima' AS value",

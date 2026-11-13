@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **MCP 2026-07-28, without dropping 2025-11-25.** `server/discover` and per-request `_meta` (`io.modelcontextprotocol/protocolVersion` and `clientCapabilities`) are served on the existing stdio session. A legacy client that does not send `_meta` still has to `initialize`; that response shape is unchanged except the advertised server version (`1.1.0`). Modern results add `resultType`, serverInfo and cache hints on `tools/list`. Logging is not advertised on discover. The official Go SDK is not a dependency: the tested session remains the security boundary. See `docs/protocol-2026-07-28.md`.
+- **`MSSQL_AUTH=azure-access-token`.** The token is passed to `NewAccessTokenConnector` and is not written into the DSN or the logs. `encrypt=true` and `trustservercertificate=false` are forced, including in developer mode, and `MSSQL_ALLOW_INSECURE_TLS` does not apply. `azure-default`, `azure-service-principal` and `azure-managed-identity` are rejected instead of falling through to SQL authentication, because they need the `azuread` driver and Azure Identity. An unknown `MSSQL_AUTH` value is also rejected.
+- **`MSSQL_MAX_MEMORY_MB`.** Optional soft Go memory limit (64 to 1048576 MiB). Invalid values abort startup. This does not stop the driver from materializing a large LOB before the cell budget shortens it; the truncation marker now says so.
+
+### Security
+
+- **website: undici 8.12.1 to 8.12.3** in `website/package-lock.json` (Dependabot PR #16). The remote PR was not merged from this workspace (`gh` is not available, and the PR base is behind master). The lockfile change is applied locally.
+
 ### Fixed
 
 - **stdio answers ping and cancellation without overlapping SQL state.** The protocol loop is now a session: one reader, one writer, and one tool execution at a time. A timeout response does not free that slot until the handler returns, and a cancelled call is not retried (a cancelled SQL write is not undone and is not sent again). Frames over 4MB are discarded through the newline and rejected, not truncated or silently closed. JSON-RPC ids are preserved exactly, batches are rejected, and only protocol version 2025-11-25 is advertised. This is not a claim of full MCP conformance.

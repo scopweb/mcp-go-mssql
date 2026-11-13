@@ -11,11 +11,13 @@ import (
 // rules implement lives at the top of stdio_session.go. This file does not
 // claim full MCP conformance.
 
-// supportedProtocolVersion is the only revision this process advertises.
-// Older revisions are not listed: 2024-11-05 required JSON-RPC batching, and
-// 2025-06-18 has not been compatibility-tested against this server's results.
-// A client that sends another well-formed YYYY-MM-DD version is negotiated to
-// this one. The client decides whether to disconnect.
+// supportedProtocolVersion is the only revision the legacy initialize
+// handshake advertises. 2026-07-28 is served by server/discover and
+// per-request _meta; it is not echoed from initialize. Older revisions are
+// not listed: 2024-11-05 required JSON-RPC batching, and 2025-06-18 has not
+// been compatibility-tested against this server's results. A client that
+// sends another well-formed YYYY-MM-DD version on initialize is negotiated
+// to this one. The client decides whether to disconnect.
 const supportedProtocolVersion = "2025-11-25"
 
 // protocolVersionPattern matches the spec's YYYY-MM-DD version tokens.

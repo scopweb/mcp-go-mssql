@@ -146,7 +146,7 @@ func limitArgument(arguments map[string]interface{}, name string) (int, error) {
 // cellMarker is appended to a shortened cell so the agent can see that the
 // value is not complete.
 func cellMarker(totalBytes int) string {
-	return fmt.Sprintf(" [truncated: %d bytes total]", totalBytes)
+	return fmt.Sprintf(" [truncated: %d bytes total; driver read full value]", totalBytes)
 }
 
 // shortenCell keeps a prefix of the value and marks it as shortened.
@@ -349,7 +349,7 @@ func truncationNotice(rowsTruncated, cellsTruncated, responseTruncated bool, cel
 		parts = append(parts, fmt.Sprintf("rows truncated at %d", maxQueryRows))
 	}
 	if cellsTruncated {
-		parts = append(parts, fmt.Sprintf("%d cell(s) shortened", cellsCut))
+		parts = append(parts, fmt.Sprintf("%d cell(s) shortened after the driver materialized them", cellsCut))
 	}
 	if responseTruncated {
 		parts = append(parts, "response size limit reached")
