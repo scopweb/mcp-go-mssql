@@ -240,6 +240,41 @@ Connection check without starting the server: `go run test/test-connection.go`.
 
 The columnar format needs unique column names: a result that repeats a column name is refused, because a row cannot carry it twice. With ten columns and two hundred rows the columnar form is around a third of the size of the map form, and the difference grows with the width of the table. Measured on a table of 38 columns and 100 rows, the whole answer went from 182 KB to 91 KB.
 
+## The common envelope
+
+Every tool response publishes the **common envelope** of 13 fields in `structuredContent`:
+
+| Field | What it carries |
+| --- | --- |
+| `success` | whether the operation went through |
+| `summary` | **one line**: the first thing the agent reads |
+| `command` | the tool that ran |
+| `path` | empty: this server has no path of its own |
+| `exitCode` | `0`: there is no process to exit |
+| `durationMs` | `0`: the server does not measure it |
+| `timedOut` | whether the query hit the time limit |
+| `truncated` | whether the answer was cut |
+| `stdout` / `stderr` | the literal output of the tool |
+| `data` | the native payload, whole (`row_count`, `rows`, `stats`, `limits`, …) |
+| `errors` | coded failures: `[{code, message}]` |
+| `requestId` | correlation with the server log (`req-<hex>`) |
+
+Two invariants a client can rely on: `success=true` means `errors` is empty, and
+`success=false` means there is at least one error with a `code` and a `message`.
+A failure the agent cannot explain is a failure it cannot fix.
+
+Error codes are stable: `db_not_connected`, `approval_required`, `query_timeout`,
+`sql_error`, `invalid_arguments`, `tool_error`. The agent decides on the code, not
+on the wording.
+
+The native payload travels **inside `data`**: the envelope is added, not
+substituted. The text of the response does not change, so nothing that reads it
+today breaks.
+
+The write approval is unaffected: the `approval_id`, the SQL, the alias and the
+tables keep travelling in `data` (and in the text), and the code
+`approval_required` reaches the client as the envelope error code.
+
 ## Response budgets
 
 `query_database`, `explore` and `inspect` accept two optional budgets:

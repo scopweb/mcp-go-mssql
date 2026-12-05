@@ -3,6 +3,13 @@ package main
 // Tool dispatch. The rate limit is enforced here, once, before the tool method runs.
 
 func (s *MCPMSSQLServer) handleToolCall(id interface{}, params CallToolParams) *MCPResponse {
+	return withEnvelope(s.dispatchToolCall(id, params), params.Name)
+}
+
+// dispatchToolCall runs the tool. Every response goes through withEnvelope,
+// so no tool can forget the common contract: the envelope is published in
+// structuredContent and the native payload travels inside data.
+func (s *MCPMSSQLServer) dispatchToolCall(id interface{}, params CallToolParams) *MCPResponse {
 	defer func() {
 		if r := recover(); r != nil {
 			s.secLogger.Printf("Recovered panic in handleToolCall for tool %s: %v (tool failed gracefully)", params.Name, r)

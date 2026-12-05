@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- **The common envelope.** Every tool response now publishes a 13-field envelope in `structuredContent`: `success`, `summary`, `command`, `path`, `exitCode`, `durationMs`, `timedOut`, `truncated`, `stdout`, `stderr`, `data`, `errors` and `requestId`. It is applied once at the dispatcher, so no tool can forget it. The native payload (`CatalogResult`, `QueryResult`, `ColumnarResult`, the search result, the inspection result, the approval payload) travels **inside `data`**, and the text of the response does not change: the envelope is added, not substituted.
+- `errors`: coded failures `[{code, message}]`. A failure always carries at least one: a failure the agent cannot explain is a failure it cannot fix. Codes are stable: `db_not_connected`, `approval_required`, `query_timeout`, `sql_error`, `invalid_arguments`, `tool_error`.
+- `requestId`: a correlation identifier per call (`req-<hex>`), present in the envelope and in the server log.
+
+### Fixed
+
+- **The usage accounting no longer stops counting rows.** The usage log read the native payload directly from `structuredContent`; with the envelope in that field, those type assertions stopped matching **in silence** and the log lost the row count and the truncation flags. It now reads the payload from `data` and falls back to the old shape when there is no envelope. Covered by a regression test.
+
+### Added
+
 - **External write approval.** A writable dynamic modification now gets an unguessable `approval_id`. The `CONFIRMATION REQUIRED` error includes that id, the exact SQL, the alias, the tables, the statement hash, and the 90-second expiry, in the text and in `structuredContent`. `confirm_operation` accepts optional `approval_id` (authoritative) and `token`. `MSSQL_APPROVAL_TOKEN`, when set, is a shared secret that lives in the orchestrator's environment: a missing or wrong token rejects the call, does not approve, and does not consume the pending request. The token is never logged. `MSSQL_HIDE_CONFIRM_TOOL=true` omits the tool from `tools/list` without disabling the call. Hiding is not the barrier.
 
 - **MCP 2026-07-28, without dropping 2025-11-25.** `server/discover` and per-request `_meta` (`io.modelcontextprotocol/protocolVersion` and `clientCapabilities`) are served on the existing stdio session. A legacy client that does not send `_meta` still has to `initialize`; that response shape is unchanged except the advertised server version (`1.1.0`). Modern results add `resultType`, serverInfo and cache hints on `tools/list`. Logging is not advertised on discover. The official Go SDK is not a dependency: the tested session remains the security boundary. See `docs/protocol-2026-07-28.md`.

@@ -202,7 +202,12 @@ func usageFromResponse(response *MCPResponse) (rows *int, truncated *bool, cells
 		}
 	}
 
-	if queryResult, ok := result.StructuredContent.(QueryResult); ok {
+	// The common envelope carries the native payload inside data. Reading
+	// the payload from there is what keeps this log counting rows: reading
+	// structuredContent directly would stop matching silently.
+	payload := structuredPayload(result.StructuredContent)
+
+	if queryResult, ok := payload.(QueryResult); ok {
 		count := queryResult.RowCount
 		flag := queryResult.Truncated
 		rows = &count
@@ -210,7 +215,7 @@ func usageFromResponse(response *MCPResponse) (rows *int, truncated *bool, cells
 		cellsTruncated = &queryResult.CellsTruncated
 		responseTruncated = &queryResult.ResponseTruncated
 	}
-	if columnar, ok := result.StructuredContent.(ColumnarResult); ok {
+	if columnar, ok := payload.(ColumnarResult); ok {
 		count := columnar.RowCount
 		flag := columnar.Truncated
 		rows = &count
@@ -218,7 +223,7 @@ func usageFromResponse(response *MCPResponse) (rows *int, truncated *bool, cells
 		cellsTruncated = &columnar.CellsTruncated
 		responseTruncated = &columnar.ResponseTruncated
 	}
-	if envelope, ok := result.StructuredContent.(CatalogResult); ok {
+	if envelope, ok := payload.(CatalogResult); ok {
 		count := envelope.RowCount
 		flag := envelope.Truncated
 		rows = &count
@@ -226,7 +231,7 @@ func usageFromResponse(response *MCPResponse) (rows *int, truncated *bool, cells
 		cellsTruncated = &envelope.CellsTruncated
 		responseTruncated = &envelope.ResponseTruncated
 	}
-	if search, ok := result.StructuredContent.(searchResult); ok {
+	if search, ok := payload.(searchResult); ok {
 		count := search.Returned
 		flag := search.Truncated
 		rows = &count
