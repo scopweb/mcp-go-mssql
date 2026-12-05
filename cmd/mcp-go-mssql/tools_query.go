@@ -70,19 +70,7 @@ func (s *MCPMSSQLServer) toolQueryDatabase(id interface{}, params CallToolParams
 
 	outcome, err := s.executeSecureQueryWithLimits(ctx, query, limits)
 	if err != nil {
-		return &MCPResponse{
-			JSONRPC: "2.0",
-			ID:      id,
-			Result: CallToolResult{
-				Content: []ContentItem{
-					{
-						Type: "text",
-						Text: fmt.Sprintf("Query Error: %v", err),
-					},
-				},
-				IsError: true,
-			},
-		}
+		return queryToolError(id, fmt.Sprintf("Query Error: %v", err), err)
 	}
 	results := outcome.Rows
 	statsMsgs := outcome.StatsMessages

@@ -182,11 +182,11 @@ The server enforces strong safe defaults:
 
 ### Dynamic-mode hardening facts
 
-- **`confirm_operation` is bound to the alias**: a pending confirmation is issued for a specific alias, **expires after 90 seconds**, and is **cleared on alias switch or disconnect**.
+- **`confirm_operation` is bound to the alias and to an `approval_id`**: it **expires after 90 seconds**, is single use, and closing or leaving an alias drops only that alias's pending requests.
 - **`execute_procedure`**: blocked entirely on read-only aliases; on writable aliases it requires prior confirmation via `confirm_operation`.
 - **Previous connection preserved**: if `dynamic_connect` fails, the previous working connection is kept.
 - **Schema-qualified whitelist matching**: a bare name is assumed to be in `dbo` (`temp_ai` matches `temp_ai`/`dbo.temp_ai`, but not `otro_schema.temp_ai`); qualify non-`dbo` objects explicitly (e.g. `app.temp_ai`).
-- **`confirm_operation` is an accident-reducer, not a security barrier**: the same agent that generates a modification also confirms it. The real write control is a **least-privilege SQL login** at the database level.
+- **`confirm_operation` is an accident-reducer unless `MSSQL_APPROVAL_TOKEN` is set**: without the token, the same caller can confirm its own write. With the token set only in the orchestrator's environment, a missing or wrong token is rejected and does not consume the pending request. `approval_id` is not the secret. The real write control is still a **least-privilege SQL login**.
 
 ### Option 1: Everything read-only + one controlled work database (Safest)
 

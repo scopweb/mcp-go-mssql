@@ -272,28 +272,10 @@ func (s *MCPMSSQLServer) listTools(id interface{}) *MCPResponse {
 					OpenWorldHint:   boolPtr(false),
 				},
 			},
-			Tool{
-				Name:        "confirm_operation",
-				Title:       "Confirm Dangerous Operation",
-				Description: "Explicitly confirm a potentially destructive operation (INSERT/UPDATE/DELETE/DROP/etc.) on a writable dynamic alias. This is a required security step. You must call this tool with a clear description of what you intend to do before the actual modification query will be allowed.",
-				InputSchema: InputSchema{
-					Type: "object",
-					Properties: map[string]Property{
-						"description": {
-							Type:        "string",
-							Description: "Clear description of the operation you want to perform (e.g. 'DELETE all rows from temp_ai where created < 2025-01-01')",
-						},
-					},
-					Required: []string{"description"},
-				},
-				Annotations: &ToolAnnotations{
-					ReadOnlyHint:    boolPtr(false),
-					DestructiveHint: boolPtr(true),
-					IdempotentHint:  boolPtr(false),
-					OpenWorldHint:   boolPtr(false),
-				},
-			},
 		)
+		if !s.hideConfirmTool {
+			tools = append(tools, confirmOperationTool())
+		}
 	}
 
 	if err := validatePublishedTools(tools); err != nil {
@@ -312,7 +294,46 @@ func (s *MCPMSSQLServer) listTools(id interface{}) *MCPResponse {
 	}
 }
 
+// confirmOperationTool is the approval tool. It stays dispatchable when
+// hidden from tools/list: hiding is not the barrier, the approval token is.
+func confirmOperationTool() Tool {
+	return Tool{
+		Name:        "confirm_operation",
+		Title:       "Confirm Dangerous Operation",
+		Description: "Approve a pending modification on a writable dynamic alias. Pass approval_id when the rejection included one; otherwise the description must match the pending operation. token is required only when MSSQL_APPROVAL_TOKEN is set on this process. A pending request is not itself an approval.",
+		InputSchema: InputSchema{
+			Type: "object",
+			Properties: map[string]Property{
+				"approval_id": {
+					Type:        "string",
+					Description: "Opaque id from the confirmation rejection. When present, it selects the pending approval and is authoritative.",
+				},
+				"description": {
+					Type:        "string",
+					Description: "Clear description of the operation you want to perform (e.g. 'DELETE all rows from temp_ai where created < 2025-01-01')",
+				},
+				"token": {
+					Type:        "string",
+					Description: "Shared secret from MSSQL_APPROVAL_TOKEN. Required only when that variable is set. Do not log it.",
+				},
+			},
+			Required: []string{"description"},
+		},
+		Annotations: &ToolAnnotations{
+			ReadOnlyHint:    boolPtr(false),
+			DestructiveHint: boolPtr(true),
+			IdempotentHint:  boolPtr(false),
+			OpenWorldHint:   boolPtr(false),
+		},
+	}
+}
+
 func (s *MCPMSSQLServer) schemaFor(name string) (InputSchema, bool) {
+	// Dispatch must still resolve confirm_operation when it is hidden from
+	// tools/list. The orchestrator calls it by name; the token is the barrier.
+	if name == "confirm_operation" && s.isDynamic && s.hideConfirmTool {
+		return confirmOperationTool().InputSchema, true
+	}
 	resp := s.listTools("schema")
 	result, ok := resp.Result.(ToolsListResult)
 	if !ok {

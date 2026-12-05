@@ -55,6 +55,46 @@ func (sl *SecurityLogger) LogConnectionAttempt(success bool) {
 	)
 }
 
+// LogApprovalGranted records an external approval. The statement is included
+// so the audit says what was approved. A credential-shaped statement is
+// replaced; the hash still identifies it. The approval token is never logged.
+func (sl *SecurityLogger) LogApprovalGranted(pending *PendingConfirmation, tokenRequired bool) {
+	if sl == nil || pending == nil {
+		return
+	}
+	query := pending.Query
+	if sl.sanitizeForLogging(query) != query {
+		query = "[redacted]"
+	}
+	actor := "caller"
+	if tokenRequired {
+		actor = "orchestrator"
+	}
+	sl.logger.Info("modification approved",
+		slog.String("approval_id", pending.ApprovalID),
+		slog.String("alias", pending.Alias),
+		slog.String("operation", pending.Operation),
+		slog.String("query", query),
+		slog.String("query_hash", pending.QueryHash),
+		slog.Any("tables", pending.Tables),
+		slog.Time("expires_at", pending.ExpiresAt.UTC()),
+		slog.String("approved_by", actor),
+		slog.Bool("approval_token_required", tokenRequired),
+	)
+}
+
+// LogApprovalDenied records a rejected confirm_operation call.
+// reason must not contain the presented token.
+func (sl *SecurityLogger) LogApprovalDenied(approvalID, reason string) {
+	if sl == nil {
+		return
+	}
+	sl.logger.Info("modification approval rejected",
+		slog.String("approval_id", approvalID),
+		slog.String("reason", reason),
+	)
+}
+
 // sensitivePatterns identifies messages that must be redacted in full.
 var sensitivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(password|pwd|secret|key|token)\s*=`),

@@ -188,10 +188,8 @@ func (s *MCPMSSQLServer) toolDynamicDisconnect(id interface{}, params CallToolPa
 
 	s.activeAlias = ""
 
-	// Drop any pending confirmation together with the alias it belonged to.
-	s.confirmMu.Lock()
-	s.pendingConfirmation = nil
-	s.confirmMu.Unlock()
+	// Closing an alias invalidates only that alias's pending approvals.
+	s.dropApprovalsForAlias(closedAlias)
 
 	return &MCPResponse{
 		JSONRPC: "2.0",
@@ -248,6 +246,10 @@ func (s *MCPMSSQLServer) toolDynamicList(id interface{}, params CallToolParams) 
 }
 
 // toolConfirmOperation handles the confirm_operation tool.
+// approval_id selects one pending request and is authoritative. Without it,
+// the description-path slot (the latest request) is used, which is the
+// behavior existing clients and tests rely on. When an approval token is
+// configured, a missing or wrong token rejects the call and changes nothing.
 func (s *MCPMSSQLServer) toolConfirmOperation(id interface{}, params CallToolParams) *MCPResponse {
 	if !s.isDynamic {
 		return &MCPResponse{
@@ -259,11 +261,7 @@ func (s *MCPMSSQLServer) toolConfirmOperation(id interface{}, params CallToolPar
 			},
 		}
 	}
-	descIface := params.Arguments["description"]
-	description := ""
-	if d, ok := descIface.(string); ok {
-		description = strings.TrimSpace(d)
-	}
+	description := strings.TrimSpace(stringArg(params.Arguments, "description"))
 	if description == "" {
 		return &MCPResponse{
 			JSONRPC: "2.0",
@@ -274,23 +272,46 @@ func (s *MCPMSSQLServer) toolConfirmOperation(id interface{}, params CallToolPar
 			},
 		}
 	}
-
-	s.confirmMu.Lock()
-	defer s.confirmMu.Unlock()
-
-	if s.pendingConfirmation == nil {
+	approvalID := strings.TrimSpace(stringArg(params.Arguments, "approval_id"))
+	if s.approvalToken != "" && !tokenMatches(strings.TrimSpace(stringArg(params.Arguments, "token")), s.approvalToken) {
+		if s.secLogger != nil {
+			s.secLogger.LogApprovalDenied(approvalID, "approval token rejected")
+		}
 		return &MCPResponse{
 			JSONRPC: "2.0",
 			ID:      id,
 			Result: CallToolResult{
-				Content: []ContentItem{{Type: "text", Text: "No pending operation requires confirmation at this moment."}},
+				Content: []ContentItem{{Type: "text", Text: "Approval rejected: a valid approval token is required. The pending operation was not approved and was not consumed."}},
 				IsError: true,
 			},
 		}
 	}
 
-	if time.Now().After(s.pendingConfirmation.ExpiresAt) {
-		s.pendingConfirmation = nil
+	s.dynamicMu.RLock()
+	activeAlias := s.activeAlias
+	s.dynamicMu.RUnlock()
+
+	s.confirmMu.Lock()
+	defer s.confirmMu.Unlock()
+
+	pending := s.pendingForApprovalLocked(approvalID)
+	if pending == nil {
+		text := "No pending operation requires confirmation at this moment."
+		if approvalID != "" {
+			text = "No pending approval matches that approval_id."
+		}
+		return &MCPResponse{
+			JSONRPC: "2.0",
+			ID:      id,
+			Result: CallToolResult{
+				Content: []ContentItem{{Type: "text", Text: text}},
+				IsError: true,
+			},
+		}
+	}
+	if time.Now().After(pending.ExpiresAt) {
+		s.forgetLocked(pending)
+		s.sweepExpiredLocked(time.Now())
 		return &MCPResponse{
 			JSONRPC: "2.0",
 			ID:      id,
@@ -300,45 +321,58 @@ func (s *MCPMSSQLServer) toolConfirmOperation(id interface{}, params CallToolPar
 			},
 		}
 	}
-
-	// Accept the confirmation only when the description actually references
-	// the pending operation AND at least one of its target tables. The old
-	// blanket "any description longer than 10 chars" rule made the
-	// confirmation meaningless (the agent could confirm anything). Requiring
-	// both the operation keyword and a concrete table name forces the caller
-	// to demonstrate intent about *this specific* operation.
-	pendingDesc := strings.ToLower(s.pendingConfirmation.Description)
-	userDesc := strings.ToLower(description)
-
-	mentionsOperation := strings.Contains(userDesc, strings.ToLower(s.pendingConfirmation.Operation))
-	mentionsTable := false
-	for _, t := range s.pendingConfirmation.Tables {
-		if t != "" && strings.Contains(userDesc, strings.ToLower(t)) {
-			mentionsTable = true
-			break
-		}
-	}
-	// A near-verbatim echo of the generated description is also acceptable.
-	echoesPending := pendingDesc != "" && strings.Contains(userDesc, pendingDesc)
-
-	if (mentionsOperation && mentionsTable) || echoesPending {
-
-		s.pendingConfirmation.Approved = true
+	s.sweepExpiredLocked(time.Now())
+	if pending.Alias != "" && !strings.EqualFold(pending.Alias, activeAlias) {
 		return &MCPResponse{
 			JSONRPC: "2.0",
 			ID:      id,
 			Result: CallToolResult{
-				Content: []ContentItem{{Type: "text", Text: "Confirmation accepted. You may now execute the exact modification query that generated this approval. This confirmation is valid once."}},
+				Content: []ContentItem{{Type: "text", Text: fmt.Sprintf("This approval is bound to alias %s and cannot be granted on the active alias.", pending.Alias)}},
+				IsError: true,
 			},
 		}
 	}
 
+	// Accept only when the description names the operation and a target table,
+	// or echoes the pending description. A long vague sentence is not intent.
+	if !descriptionMatchesPending(pending, description) {
+		return &MCPResponse{
+			JSONRPC: "2.0",
+			ID:      id,
+			Result: CallToolResult{
+				Content: []ContentItem{{Type: "text", Text: fmt.Sprintf("The description you provided does not sufficiently match the pending operation.\n\nPending operation was: %s\n\nPlease call confirm_operation again with a description that clearly references the intended action.", pending.Description)}},
+				IsError: true,
+			},
+		}
+	}
+
+	pending.Approved = true
+	if s.secLogger != nil {
+		s.secLogger.LogApprovalGranted(pending, s.approvalToken != "")
+	}
+	accepted := "Confirmation accepted. You may now execute the exact modification query that generated this approval. This confirmation is valid once."
+	if pending.ApprovalID != "" {
+		accepted += "\n\napproval_id: " + pending.ApprovalID
+	}
 	return &MCPResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Result: CallToolResult{
-			Content: []ContentItem{{Type: "text", Text: fmt.Sprintf("The description you provided does not sufficiently match the pending operation.\n\nPending operation was: %s\n\nPlease call confirm_operation again with a description that clearly references the intended action.", s.pendingConfirmation.Description)}},
-			IsError: true,
+			Content: []ContentItem{{Type: "text", Text: accepted}},
 		},
 	}
+}
+
+// pendingForApprovalLocked selects the request confirm_operation will grant.
+// An approval_id is authoritative. Without one, only the description-path
+// slot is visible, so a newer request cannot be confirmed by describing an
+// older one. The caller holds confirmMu.
+func (s *MCPMSSQLServer) pendingForApprovalLocked(approvalID string) *PendingConfirmation {
+	if approvalID == "" {
+		return s.pendingConfirmation
+	}
+	if s.pendingApprovals == nil {
+		return nil
+	}
+	return s.pendingApprovals[approvalID]
 }

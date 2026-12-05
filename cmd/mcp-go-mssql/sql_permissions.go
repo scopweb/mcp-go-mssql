@@ -80,7 +80,8 @@ func (s *MCPMSSQLServer) getEffectiveConfig() serverConfig {
 }
 
 // requireConfirmationForModification is called when a writable alias attempts a modification.
-// It returns an error that tells the AI it must call confirm_operation first.
+// It records a pending request and returns an error the orchestrator can approve.
+// A new request does not destroy pending requests that are still live.
 func queryHash(query string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(query)))
 	return fmt.Sprintf("%x", sum[:])
@@ -90,66 +91,48 @@ func (s *MCPMSSQLServer) requireConfirmationForModification(operation string, ta
 	s.confirmMu.Lock()
 	defer s.confirmMu.Unlock()
 
-	desc := fmt.Sprintf("%s on tables: %s (alias %s)", operation, strings.Join(tables, ", "), alias)
-
-	s.pendingConfirmation = &PendingConfirmation{
-		Operation:   operation,
-		Tables:      tables,
-		Description: desc,
-		Alias:       alias,
-		QueryHash:   queryHash(query),
-		ExpiresAt:   time.Now().Add(90 * time.Second), // 90 seconds to confirm
+	id, err := s.freshApprovalIDLocked()
+	if err != nil {
+		return fmt.Errorf("permission denied: could not issue an approval id")
 	}
-
-	return &confirmationError{msg: fmt.Sprintf("CONFIRMATION REQUIRED: This is a modification operation (%s) on a writable dynamic alias.\n\nYou must first call the 'confirm_operation' tool with this exact description:\n\"%s\"\n\nOnly after receiving confirmation will the operation be allowed.", operation, desc)}
+	tablesCopy := append([]string(nil), tables...)
+	pending := &PendingConfirmation{
+		ApprovalID:  id,
+		Operation:   operation,
+		Tables:      tablesCopy,
+		Description: fmt.Sprintf("%s on tables: %s (alias %s)", operation, strings.Join(tables, ", "), alias),
+		Alias:       alias,
+		Query:       query,
+		QueryHash:   queryHash(query),
+		ExpiresAt:   time.Now().Add(approvalTTL),
+	}
+	s.storePendingLocked(pending)
+	return newConfirmationError(pending)
 }
 
-// confirmationError is the rejection that asks the agent to call
-// confirm_operation before a modification on a writable dynamic alias. It
-// carries its own instruction, so the generic write-policy hint is not
-// appended to it.
-type confirmationError struct{ msg string }
-
-func (e *confirmationError) Error() string { return e.msg } //nolint:staticcheck // multi-line user-facing message; capitalization + punctuation are intentional
-
-// isOperationConfirmed checks if there is a valid pending confirmation that matches the current operation.
+// isOperationConfirmed reports whether an already-granted approval covers this
+// exact statement on this alias, and consumes that approval. Other approvals
+// are left alone. A pending request that has not been granted does not match.
 func (s *MCPMSSQLServer) isOperationConfirmed(operation string, tables []string, alias, query string) bool {
 	s.confirmMu.Lock()
 	defer s.confirmMu.Unlock()
 
-	if s.pendingConfirmation == nil {
-		return false
-	}
+	now := time.Now()
+	s.sweepExpiredLocked(now)
 
-	if time.Now().After(s.pendingConfirmation.ExpiresAt) {
-		s.pendingConfirmation = nil
-		return false
+	if approvalMatches(s.pendingConfirmation, operation, tables, alias, query) {
+		s.forgetLocked(s.pendingConfirmation)
+		return true
 	}
-
-	// A confirmation is only valid on the alias it was issued for. Without
-	// this binding, confirming a modification on writable alias A and then
-	// switching to writable alias B would let the confirmation be consumed
-	// against B's databases (cross-alias confirmation portability).
-	if !strings.EqualFold(s.pendingConfirmation.Alias, alias) {
-		return false
-	}
-	if !s.pendingConfirmation.Approved || s.pendingConfirmation.QueryHash != queryHash(query) {
-		return false
-	}
-
-	// Simple matching: same operation and at least one overlapping table
-	if strings.EqualFold(s.pendingConfirmation.Operation, operation) {
-		for _, t1 := range s.pendingConfirmation.Tables {
-			for _, t2 := range tables {
-				if t1 == t2 {
-					// Consume the approved confirmation after one exact statement.
-					s.pendingConfirmation = nil
-					return true
-				}
-			}
+	for _, pending := range s.pendingApprovals {
+		if pending == s.pendingConfirmation {
+			continue
+		}
+		if approvalMatches(pending, operation, tables, alias, query) {
+			s.forgetLocked(pending)
+			return true
 		}
 	}
-
 	return false
 }
 

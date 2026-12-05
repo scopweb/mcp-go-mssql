@@ -16,7 +16,7 @@
 | `dynamic_connect` | `alias:string` | `alias` | dynamic-only | no | no | no |
 | `dynamic_disconnect` | — | — | dynamic-only | yes | no | yes |
 | `dynamic_list` | — | — | dynamic-only | yes | no | yes |
-| `confirm_operation` | `description:string` | `description` | dynamic-only | no | yes | no |
+| `confirm_operation` | `approval_id:string`, `description:string`, `token:string` | `description` | dynamic-only | no | yes | no |
 
 <!-- END GENERATED TOOL CATALOG -->
 
@@ -296,21 +296,23 @@ explain_query(query="SELECT p.*, c.Nombre FROM Pedidos p JOIN Clientes c ON p.Cl
 
 ## 7. `confirm_operation`
 
-Confirm a pending modification (INSERT/UPDATE/DELETE/DDL) on a **writable dynamic alias**. Only available in dynamic mode; not exposed on classic connections.
+Approve a pending modification on a **writable dynamic alias**. Only available in dynamic mode; not exposed on classic connections. Do not call this to approve your own write. The orchestrator approves, and only the orchestrator has `MSSQL_APPROVAL_TOKEN` when that variable is set.
 
 **Parameters:**
 
 | Param | Type | Required | Description |
 |-------|------|----------|-------------|
-| `description` | string | Yes | The exact description returned in the CONFIRMATION REQUIRED error |
+| `approval_id` | string | No | Opaque id from the confirmation rejection. Authoritative when present. Not a secret. |
+| `description` | string | Yes | The description returned in the CONFIRMATION REQUIRED error, or a sentence that names the operation and a target table |
+| `token` | string | Only when `MSSQL_APPROVAL_TOKEN` is set | Shared secret. Never log it. A wrong token does not approve and does not consume the pending request. |
 
 **When to use:**
-- When `query_database` returns a "CONFIRMATION REQUIRED" error on a writable dynamic alias
-- The confirmation expires after 90 seconds and is bound to the alias it was issued for (cleared on alias switch/disconnect)
+- When `query_database` returns a "CONFIRMATION REQUIRED" error on a writable dynamic alias. The error includes the exact SQL, the `approval_id`, the alias, and the expiry.
+- The approval expires after 90 seconds, is bound to the alias and the exact statement, and is single use. Closing an alias drops only that alias's pending requests.
 
 **Example:**
 ```
-confirm_operation(description="DELETE on tables: temp_ai (alias AIWORK)")
+confirm_operation(approval_id="7f3c1a9e", description="DELETE on tables: temp_ai (alias AIWORK)", token="...")
 ```
 
 ---

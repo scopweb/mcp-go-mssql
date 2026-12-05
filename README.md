@@ -39,7 +39,7 @@ Corporate vault integration: [credential configuration guide](docs/corporate-vau
 | `dynamic_connect` | `alias:string` | `alias` | dynamic-only | no | no | no |
 | `dynamic_disconnect` | — | — | dynamic-only | yes | no | yes |
 | `dynamic_list` | — | — | dynamic-only | yes | no | yes |
-| `confirm_operation` | `description:string` | `description` | dynamic-only | no | yes | no |
+| `confirm_operation` | `approval_id:string`, `description:string`, `token:string` | `description` | dynamic-only | no | yes | no |
 
 <!-- END GENERATED TOOL CATALOG -->
 
@@ -92,6 +92,8 @@ Classic mode also defaults to read-only when `MSSQL_READ_ONLY` is absent or empt
 | `MSSQL_WHITELIST_PROCEDURES` | Procedures `execute_procedure` may run |
 | `MSSQL_ALLOW_INSECURE_TLS` | Allow insecure TLS in production (legacy servers only) |
 | `MSSQL_USAGE_LOG` | `false` disables the per-call usage records on stderr (default: enabled) |
+| `MSSQL_APPROVAL_TOKEN` | When set, `confirm_operation` requires this secret. Unset keeps the previous confirmation behavior. Never log the value. |
+| `MSSQL_HIDE_CONFIRM_TOOL` | `true` omits `confirm_operation` from `tools/list`. It does not disable the call. The token is the barrier. |
 
 Configuration templates are in [.env.example](.env.example). The full reference, including vault credentials, is in the [environment variable docs](https://mcp-go-mssql.scopweb.com/configuracion/variables-entorno).
 
@@ -178,8 +180,23 @@ MSSQL_DYNAMIC_APP_MAIN_PASSWORD=...
 - The whitelist applies only when `_READ_ONLY=false`. Modifications require `confirm_operation` first.
 - Do not set a global `MSSQL_READ_ONLY=false` in dynamic mode.
 - Run one stdio process per agent or session. The active alias belongs to the process and is not isolation between agents.
+- A write on a writable alias returns `confirmation_required` with an `approval_id`, the exact SQL, the alias, and a 90-second expiry. Approve that id, then run the same statement again.
 
 Guide: [dynamic mode](https://mcp-go-mssql.scopweb.com/guias/modo-dinamico-una-aplicacion-varias-bases).
+
+## Write approval
+
+The orchestrator is the MCP client. Agents do not call this server. A write on a writable dynamic alias is not executed until `confirm_operation` grants it.
+
+1. `query_database` returns `CONFIRMATION REQUIRED` plus a structured payload: `approval_id`, `operation`, `tables`, `alias`, `query`, `query_hash`, `expires_at`.
+2. The orchestrator decides. Denying means not calling the server again.
+3. Approving is `confirm_operation(approval_id, description, token)` on the same process, then the same SQL again. The hash must match. The grant is single use, expires in 90 seconds, and is not valid on another alias.
+
+`approval_id` selects one pending statement. It is not a secret: it is in the rejection. Two concurrent writes get two ids. Approving one does not consume or expire the other. Omitting `approval_id` keeps the previous behavior and confirms the latest pending request by description.
+
+`MSSQL_APPROVAL_TOKEN`, when set, is the shared secret. `confirm_operation` then requires `token` to match. Put the variable only in the orchestrator's environment. An agent that sees the id and the SQL still cannot approve. If the variable is unset, confirmation works as before: the same caller can confirm, and that is an accidental-error reducer, not a barrier.
+
+`MSSQL_HIDE_CONFIRM_TOOL=true` omits the tool from `tools/list`. The call still works. Hiding is not the barrier; the token is. Leave the tool visible for the orchestrator, which is the only stdio client.
 
 ## CLI
 

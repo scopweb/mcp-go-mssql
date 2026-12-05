@@ -6,12 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-
 ### Added
+
+- **External write approval.** A writable dynamic modification now gets an unguessable `approval_id`. The `CONFIRMATION REQUIRED` error includes that id, the exact SQL, the alias, the tables, the statement hash, and the 90-second expiry, in the text and in `structuredContent`. `confirm_operation` accepts optional `approval_id` (authoritative) and `token`. `MSSQL_APPROVAL_TOKEN`, when set, is a shared secret that lives in the orchestrator's environment: a missing or wrong token rejects the call, does not approve, and does not consume the pending request. The token is never logged. `MSSQL_HIDE_CONFIRM_TOOL=true` omits the tool from `tools/list` without disabling the call. Hiding is not the barrier.
 
 - **MCP 2026-07-28, without dropping 2025-11-25.** `server/discover` and per-request `_meta` (`io.modelcontextprotocol/protocolVersion` and `clientCapabilities`) are served on the existing stdio session. A legacy client that does not send `_meta` still has to `initialize`; that response shape is unchanged except the advertised server version (`1.1.0`). Modern results add `resultType`, serverInfo and cache hints on `tools/list`. Logging is not advertised on discover. The official Go SDK is not a dependency: the tested session remains the security boundary. See `docs/protocol-2026-07-28.md`.
 - **`MSSQL_AUTH=azure-access-token`.** The token is passed to `NewAccessTokenConnector` and is not written into the DSN or the logs. `encrypt=true` and `trustservercertificate=false` are forced, including in developer mode, and `MSSQL_ALLOW_INSECURE_TLS` does not apply. `azure-default`, `azure-service-principal` and `azure-managed-identity` are rejected instead of falling through to SQL authentication, because they need the `azuread` driver and Azure Identity. An unknown `MSSQL_AUTH` value is also rejected.
 - **`MSSQL_MAX_MEMORY_MB`.** Optional soft Go memory limit (64 to 1048576 MiB). Invalid values abort startup. This does not stop the driver from materializing a large LOB before the cell budget shortens it; the truncation marker now says so.
+
+### Changed
+
+- **Pending confirmations no longer overwrite each other.** Concurrent writes keep distinct pending approvals. Approving one id does not consume or expire another. Disconnecting or switching away from an alias drops only that alias's pending requests. Without `approval_id`, confirmation by description still applies to the latest request. Without `MSSQL_APPROVAL_TOKEN`, confirmation behaves as before and remains an accidental-error reducer, not a barrier.
 
 ### Security
 

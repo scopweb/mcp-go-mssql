@@ -63,6 +63,20 @@ Result budgets apply after the SQL driver has materialized a cell. They are not
 a hard process-memory bound: unbounded LOB values remain a resource-exhaustion
 risk. Use bounded SQL projections and process memory limits in deployments.
 
+## Write approval
+
+`confirm_operation` is not, by itself, a security barrier. The same caller that asks for a write can also confirm it. That remains true when `MSSQL_APPROVAL_TOKEN` is unset: an existing installation does not change behavior, and it does not become safe by accident.
+
+When `MSSQL_APPROVAL_TOKEN` is set, `confirm_operation` rejects the call unless the `token` argument matches. The token is a shared secret that belongs in the orchestrator's environment and nowhere else. An agent that can see the tool, the `approval_id`, and the SQL still cannot approve the write, because it does not have the token. A wrong or missing token does not approve the request and does not consume it. The comparison does not leak the token length, and the token is never written to the audit log.
+
+This is external approval with a shared secret, not a human-in-the-loop implementation. The process checks a secret. It does not know which person decided. Put the token only in the process that is allowed to decide. Do not put it in an agent's environment, a prompt, a tool result, or a log.
+
+`approval_id` is not the secret. It is an unguessable id for one pending statement, so concurrent writes do not overwrite each other. The rejection includes the id, the exact SQL, the alias, the tables, the statement hash, and the expiry (90 seconds), both in the text and in `structuredContent`. Approving one id does not approve, consume, or expire another. The approval is still bound to that alias and that exact statement, is single use, and is not an approval until `confirm_operation` grants it. Closing an alias, or switching away from it, drops only that alias's pending requests.
+
+`MSSQL_HIDE_CONFIRM_TOOL=true` removes the tool from `tools/list`. The call still works. Hiding is not the barrier. The stdio process has one client; in the intended deployment that client is the orchestrator, so the tool stays visible unless the flag is set.
+
+The token does not replace a least-privilege SQL login. The Go checks, including this one, are still defense in depth.
+
 The Go validators are defense in depth. The real write boundary is a least-privilege SQL login.
 
 Details: [docs/AGENT_CONTRACT.md](docs/AGENT_CONTRACT.md) and [security docs](https://mcp-go-mssql.scopweb.com/seguridad/resumen/).

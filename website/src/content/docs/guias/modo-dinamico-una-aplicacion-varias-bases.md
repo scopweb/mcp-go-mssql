@@ -182,11 +182,11 @@ El servidor aplica **"secure by default"** de forma estricta:
 
 ### Datos de hardening del modo dinámico
 
-- **`confirm_operation` está vinculada al alias**: la confirmación pendiente se emite para un alias concreto, **expira a los 90 segundos** y se **descarta al cambiar de alias o desconectarse**.
+- **`confirm_operation` está vinculada al alias y a un `approval_id`**: **expira a los 90 segundos**, es de un solo uso, y cerrar o abandonar un alias descarta solo los pendientes de ese alias.
 - **`execute_procedure`**: bloqueada por completo en aliases de solo lectura; en aliases escribibles requiere confirmación previa vía `confirm_operation`.
 - **Conexión anterior preservada**: si `dynamic_connect` falla, se mantiene la conexión anterior que funcionaba.
 - **Whitelist cualificada por esquema**: un nombre sin esquema se asume en `dbo` (`temp_ai` coincide con `temp_ai`/`dbo.temp_ai`, pero no con `otro_schema.temp_ai`); cualifica objetos fuera de `dbo` (p. ej. `app.temp_ai`).
-- **`confirm_operation` es un reductor de errores accidentales, no una barrera de seguridad**: el mismo agente que genera la modificación también la confirma. El control de escritura real es un **login SQL de mínimo privilegio** a nivel de base de datos.
+- **`confirm_operation` es un reductor de errores accidentales salvo que `MSSQL_APPROVAL_TOKEN` esté definida**: sin el token, el mismo llamador puede confirmar su propia escritura. Con el token solo en el entorno del orquestador, un token ausente o incorrecto se rechaza y no consume el pendiente. `approval_id` no es el secreto. El control de escritura real sigue siendo un **login SQL de mínimo privilegio**.
 
 ### Opción 1: Todo en solo lectura + una base de trabajo (Más segura)
 

@@ -182,16 +182,7 @@ func (s *MCPMSSQLServer) toolExecuteProcedure(id interface{}, params CallToolPar
 	if s.isDynamic && procAlias != "" {
 		if !s.isOperationConfirmed("EXEC", []string{procNameLower}, procAlias, queryBuilder.String()) {
 			confErr := s.requireConfirmationForModification("EXEC", []string{procNameLower}, procAlias, queryBuilder.String())
-			return &MCPResponse{
-				JSONRPC: "2.0",
-				ID:      id,
-				Result: CallToolResult{
-					Content: []ContentItem{
-						{Type: "text", Text: confErr.Error()},
-					},
-					IsError: true,
-				},
-			}
+			return queryToolError(id, confErr.Error(), confErr)
 		}
 	}
 

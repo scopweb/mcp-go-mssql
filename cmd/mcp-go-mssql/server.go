@@ -52,9 +52,20 @@ type MCPMSSQLServer struct {
 	dynamicMu      sync.RWMutex
 	activeAlias    string // currently selected dynamic alias (if any)
 
-	// Confirmation system for writable dynamic aliases (secure by default)
+	// Confirmation system for writable dynamic aliases.
+	// pendingConfirmation is the description-path slot: the latest request,
+	// or one a test installed directly. Concurrent approvals live in
+	// pendingApprovals, keyed by ApprovalID. confirmMu guards both.
 	pendingConfirmation *PendingConfirmation
+	pendingApprovals    map[string]*PendingConfirmation
 	confirmMu           sync.Mutex
+
+	// approvalToken is the orchestrator secret. Empty means confirm_operation
+	// does not require a token. Loaded once at startup; never logged.
+	approvalToken string
+	// hideConfirmTool omits confirm_operation from tools/list. Dispatch still
+	// works. Hiding is not the approval barrier; approvalToken is.
+	hideConfirmTool bool
 
 	// reqCtx is the context of the single in-flight tool execution.
 	// bindRequestContext is called only while that execution holds the slot.
@@ -73,10 +84,12 @@ type MCPMSSQLServer struct {
 // PendingConfirmation represents a confirmation that the AI must explicitly call
 // before performing a potentially destructive operation on a writable dynamic alias.
 type PendingConfirmation struct {
+	ApprovalID  string // opaque id; empty only for a slot a test installed directly
 	Operation   string // e.g. "DELETE", "UPDATE", "DROP"
 	Tables      []string
 	Description string
 	Alias       string // dynamic alias this confirmation was issued for; confirmations are not portable across aliases
+	Query       string // exact statement the approval covers
 	QueryHash   string // exact normalized statement that the approval covers
 	Approved    bool   // set only by confirm_operation; a pending request is never approval
 	ExpiresAt   time.Time
@@ -195,10 +208,11 @@ func (s *MCPMSSQLServer) connectToDynamicAlias(aliasName string) error {
 	}
 
 	// New connection works: close the previous active one (if any) and swap.
-	if s.activeAlias != "" {
-		if oldConn, exists := s.connections[s.activeAlias]; exists && oldConn != nil {
+	previousAlias := s.activeAlias
+	if previousAlias != "" {
+		if oldConn, exists := s.connections[previousAlias]; exists && oldConn != nil {
 			_ = oldConn.Close()
-			delete(s.connections, s.activeAlias)
+			delete(s.connections, previousAlias)
 		}
 	}
 
@@ -215,12 +229,9 @@ func (s *MCPMSSQLServer) connectToDynamicAlias(aliasName string) error {
 
 	s.activeAlias = aliasName
 
-	// Any pending confirmation belongs to the previous alias (or to no
-	// alias); confirmations are bound to a single alias and must not
-	// survive a connection switch.
-	s.confirmMu.Lock()
-	s.pendingConfirmation = nil
-	s.confirmMu.Unlock()
+	// Closing an alias invalidates only that alias's pending approvals.
+	// Approvals for other aliases stay until they expire or that alias closes.
+	s.dropApprovalsForAlias(previousAlias)
 
 	s.secLogger.Printf("Dynamic connection switched to alias '%s' (readOnly=%v)", aliasName, alias.ReadOnly)
 	return nil

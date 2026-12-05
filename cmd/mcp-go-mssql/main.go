@@ -91,6 +91,7 @@ func main() {
 		isDynamic:      dynamicMode,
 		dynamicAliases: dynamicAliases,
 	}
+	server.loadApprovalConfig()
 	// Initialize rate limiter: 60 tool calls per minute
 	server.rateLimiter.maxTokens = 60
 	server.rateLimiter.tokens = 60

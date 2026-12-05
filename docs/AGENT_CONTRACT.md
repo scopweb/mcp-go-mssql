@@ -57,12 +57,15 @@ in depth and never replaces least-privilege grants in SQL Server.
 - Stored procedures must be called with `execute_procedure`; a table whitelist
   never authorizes `EXEC` through `query_database`.
 - Writable dynamic modifications require an approval bound to the alias,
-  operation, referenced tables, and exact statement. The approval expires in
-  90 seconds and is consumed once.
+  operation, referenced tables, and exact statement. Each pending request has
+  an `approval_id`. The approval expires in 90 seconds and is consumed once.
+  Approving one id does not consume or expire another.
 
-`confirm_operation` reduces accidental errors. It is not a human approval or
-a security boundary because an agent can invoke it itself. Harnesses requiring
-human approval must provide it outside the agent tool loop.
+Without `MSSQL_APPROVAL_TOKEN`, `confirm_operation` is still an accidental-error
+reducer: the same caller can confirm its own write. With the variable set in
+the orchestrator's environment only, `confirm_operation` requires that secret.
+The agent does not have it, so it cannot self-approve. `approval_id` is not the
+secret. A least-privilege SQL login remains the real write boundary.
 
 The direct CLI is read-only by default. `MSSQL_CLI_ALLOW_WRITE=true` is an
 operator-only escape hatch and does not provide MCP whitelist or confirmation
